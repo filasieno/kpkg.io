@@ -1,60 +1,27 @@
 # kpkg
 
-kpkg is a deterministic package manager for Kubernetes. A package is a pure function from hashed inputs to one content-addressed OCI artifact. The artifact digest is the package identity. The end state is to remove Helm charts. kpkg is a competitor to Helm, built as a Nix-style system.
+kpkg is a package manager for Kubernetes, specified as a Nix model. The package you author is a derivation: inputs, a builder, arguments, and a system parameter. The package identity is an OCI digest computed from that derivation before the build runs. Realization produces the closure, the store object, from the declared inputs. A generation record holds that closure digest plus a target, and activation makes the generation current.
 
-The model is written out in [docs/model.md](docs/model.md). The Nix research it draws from is cited in [papers/](papers/README.md).
+CycloneDX, Flux Operator, Backstage, and Kubernetes each implement one Nix concept. CycloneDX is the closure export, written from the closure. Flux is the current candidate for the apply, and Flux Operator provisions that control plane. Backstage is the view of the store and the generations. Kubernetes is the system parameter of the derivation and the runtime that activation targets.
 
-## Derivation
+Activation may use cluster facts. Those facts are stored on the generation, beside the closure digest. Two clusters activating the same hash receive the same package. A difference in CRDs, APIs, or namespace is a different generation. Webhook-mutated live objects stay activation state. The package remains the realized closure.
 
-Inputs are content-addressed:
+A Helm chart enters as a fixed-output derivation. The store accepts the result only when it matches the hash declared up front. Substitution reuses a realized package by pulling its digest from a registry.
 
-- source
-- dependency artifacts
-- a declared Kubernetes API snapshot
-- declared bind facts
-
-The output is one OCI artifact. Inside it:
-
-- rendered Kubernetes manifests
-- a CycloneDX SBOM
-- a Backstage catalog entity descriptor
-
-Same inputs, same digest.
-
-## Pillars
-
-**Package format.** The package format is the derivation. The digest of its OCI artifact is the identity of the package.
-
-**CycloneDX.** CycloneDX is the bill of materials the build writes into the artifact.
-
-**Flux.** Flux is the applier. It reconciles the artifact. Flux Operator provisions the Flux control plane by creating a FluxInstance. That control plane is what applies packages.
-
-**Backstage.** Backstage is the catalog and the UI. It consumes the entity descriptors that packages emit. It sits outside the build graph.
+The specification is [docs/model.md](docs/model.md). The Nix research this model draws from is cited in [papers/](papers/README.md).
 
 ## API snapshot
 
-The first API snapshot is Kubernetes 1.37, the stable minor as of 2026-12-08. The newest patch of that minor is 1.37.3, released 2026-11-25, listed on the [Kubernetes releases page](https://kubernetes.io/releases/) and tagged [v1.37.3](https://github.com/kubernetes/kubernetes/releases/tag/v1.37.3). On that date 1.38 was still a pre-release, so 1.37 is the stable minor.
+The first API snapshot is Kubernetes 1.37, the stable minor as of 2026-12-08. The newest patch of that minor is 1.37.3, released 2026-11-25, listed on the [Kubernetes releases page](https://kubernetes.io/releases/) and tagged [v1.37.3](https://github.com/kubernetes/kubernetes/releases/tag/v1.37.3). Later minors can be hashed as further snapshots.
 
-A package records the API snapshot as a hashed input. Other minors can be hashed as further inputs.
+## Invariants
 
-## Bind
-
-Cluster state is not an implicit input. A separate bind step takes declared, hashed cluster facts: CRDs, available APIs, and namespace. If those facts change, the bind digest changes.
-
-## Chart ingestion
-
-Existing Helm charts are untrusted inputs. kpkg can ingest a chart and emit a kpkg artifact. Removing Helm is the end state. Chart ingestion is how packages get onto the system.
-
-## Nearby work
-
-Design context, one line each:
-
-- **Timoni** packages Kubernetes applications as CUE modules and distributes those modules as OCI artifacts.
-- **kpt** packages Kubernetes configuration as directories of resource files and automates edits to them.
-- **Carvel** is a set of single-purpose tools for building, configuring, and deploying to Kubernetes, including imgpkg for OCI bundles.
-- **Helm OCI** pushes and pulls Helm charts from OCI registries.
-- **kubenix** manages Kubernetes resources with Nix, and **Nixidy** evaluates Nix into manifests for Argo CD.
-- **Flux OCIRepository** is the Flux source that fetches an OCI artifact and records its digest for reconciliation.
+1. A package hash can be computed before any cluster exists.
+2. Realization has no API-server access.
+3. The same hash activates as the same closure on every cluster.
+4. Cluster differences are recorded on the generation.
+5. A chart enters only as a fixed-output derivation.
+6. Replacing CycloneDX, Backstage, or Flux leaves every existing package hash unchanged.
 
 ## License
 

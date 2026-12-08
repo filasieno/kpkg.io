@@ -1,58 +1,80 @@
 # Package model
 
-A kpkg package is a pure function from content-addressed inputs to one OCI artifact. The digest of that artifact is the package identity. This document describes the derivation, the artifact layout, the bind step, and how Flux consumes the artifact.
+The Nix model is the specification of kpkg. The package manager is the derivation model, and this document specifies that model before the substrate that implements it. CycloneDX, Flux Operator, Backstage, and Kubernetes are the substrate. Each one implements exactly one Nix concept.
 
-## Derivation
+Citations for the Nix work this model draws from are in [papers/README.md](../papers/README.md).
 
-The derivation has four inputs. Each one is named by a hash, so the function cannot see a moving target behind the name.
+## Concepts
 
-| Input | What is hashed |
-| --- | --- |
-| Source | The package source, or a Helm chart presented as an untrusted source input. |
-| Dependency artifacts | The OCI digests of packages this package builds on. |
-| Kubernetes API snapshot | A declared snapshot of the Kubernetes API. The first snapshot kpkg targets is Kubernetes 1.37. |
-| Bind facts | A declared document of CRDs, available APIs, and namespace. |
+Every technology choice is assigned to exactly one Nix concept.
 
-The function yields one OCI artifact. Evaluated again on the same four inputs, it yields the same digest.
+| Nix concept | kpkg concept | Implement it with |
+| --- | --- | --- |
+| Derivation | The package you author. Inputs, builder, arguments, and a system parameter. | A small derivation format kpkg designs. This is the product. |
+| Output path | The package identity, known from the inputs before the build runs. | An OCI digest computed from the derivation (input-addressed). |
+| Realization | The sandboxed build. It sees only declared inputs and emits manifests. | A builder with no API-server credentials. A CI job or a later controller both qualify. |
+| Closure | The output plus every transitive dependency. | The store object. |
+| Closure export | A projection of that closure for other tools. | CycloneDX, written from the closure. |
+| Fixed-output derivation | An impure producer admitted only when the output hash matches a hash declared up front. | Helm chart ingestion. |
+| Substitution | Reuse a realized package when the digest already exists. | Registry pull by digest. |
+| Generation | The pointer a cluster runs. Rollback moves the pointer. | A generation record: closure digest plus target. |
+| Activation | The effectful step that makes a generation current. | An operator. Flux is the current candidate for the apply. Flux Operator provisions that control plane. |
+| Query | A view of the store and the generations. | Backstage. |
 
-The API snapshot is an input, so a later Kubernetes minor is another hashed snapshot. The first target is 1.37 because that was the stable minor on 2026-12-08 (newest patch 1.37.3, released 2026-11-25; see the [Kubernetes releases page](https://kubernetes.io/releases/)).
+## Derivation and output path
 
-Chart ingestion uses the source slot. A Helm chart is hashed and passed in as an untrusted input. The derivation emits a kpkg artifact. The chart does not remain the package format. The README covers that migration path.
+The derivation is the package you author. It names its inputs, its builder, its arguments, and a system parameter. kpkg designs a small derivation format for that package. The format is the product.
 
-## OCI artifact layout
+The output path is the package identity. It is an OCI digest computed from the derivation. The identity is known from the inputs before the build runs. The digest is input-addressed.
 
-The artifact is one OCI object. Its manifest digest is the package identity. The payload has three parts and nothing else is required for the package to be complete:
+## Realization, closure, and substitution
 
-```text
-manifests/           rendered Kubernetes objects
-sbom.cdx.json        CycloneDX bill of materials
-catalog-info.yaml    Backstage catalog entity descriptor
-```
+Realization is the sandboxed build. The builder sees the declared inputs and emits manifests. The builder has no API-server credentials. A CI job qualifies as that builder. A later controller qualifies as that builder.
 
-`manifests/` holds the objects to apply, already rendered for the API snapshot and the bind facts that went into the derivation.
+Realization produces the closure: the output plus every transitive dependency. The closure is the store object.
 
-`sbom.cdx.json` is a CycloneDX SBOM for that build. CycloneDX is an output. The bill of materials records what the derivation consumed. It is cargo in the artifact.
+Closure export is a projection of that closure for other tools. CycloneDX is written from the closure.
 
-`catalog-info.yaml` is a Backstage catalog entity descriptor emitted by the package. Backstage loads entities from artifacts after the build. Backstage is the catalog and the UI. It is outside the build graph, and it does not apply objects.
+Substitution reuses a realized package when the digest already exists, by pulling that digest from a registry.
 
-## Bind
+## Generation and activation
 
-Cluster state is not an implicit input. The derivation does not query the apiserver, and it does not read CRDs, discovery, or the target namespace from a live cluster.
+A generation is the pointer a cluster runs. The generation record holds the closure digest and the target. Rollback moves the pointer.
 
-Bind is a separate step that builds the facts input:
+Activation is the effectful step that makes a generation current. An operator performs it. Flux is the current candidate for the apply. Flux Operator provisions that control plane.
 
-- the CRDs the package is allowed to assume
-- the API groups and versions that are available
-- the namespace the objects are rendered for
+Realization produces the closure and has no API-server access. Activation may use cluster facts. Those facts are stored on the generation, beside an unchanged closure digest. Two clusters activating the same hash receive the same package. A difference in CRDs, APIs, or namespace is a different generation. Webhook-mutated live objects stay activation state. The package remains the realized closure.
 
-That declaration is hashed. The hash is the bind-facts input above. The derivation then runs, and the digest of the resulting artifact is the bind digest. Change the declared CRDs, APIs, or namespace, and the facts hash changes, so the bind digest changes.
+## Chart ingestion
 
-Two clusters that declare the same facts produce the same bind digest. Two clusters that declare different facts produce different bind digests. Drift between a declaration and a live cluster is a property of the declaration. It is not a hidden build input.
+Chart ingestion is a fixed-output derivation. The chart build may be impure. The store accepts the result only when it matches the hash declared up front.
 
-## How Flux consumes the artifact
+## One mechanism per concept
 
-Flux is the applier. It reconciles the OCI artifact whose digest is the bind digest.
+A mechanism is accepted when it implements one row of the table above.
 
-Flux OCIRepository is the source that fetches that artifact from a registry and records the digest it resolved. Flux's existing apply path then reconciles the manifests in the artifact. kpkg publishes the artifact. It does not add an apply controller of its own.
+Flux Operator implements activation and control-plane provisioning. CycloneDX implements closure export. Backstage implements query. Kubernetes is the system parameter of the derivation, hashed as an API snapshot, and the runtime that activation targets.
 
-Flux Operator's role is to provision this control plane. It does that by creating a FluxInstance. The operator is how the Flux controllers come to exist. The package model stays the derivation, and the object Flux reconciles stays the artifact.
+## API snapshot
+
+The first API snapshot is Kubernetes 1.37, the stable minor as of 2026-12-08. The newest patch of that minor is 1.37.3, released 2026-11-25, listed on the [Kubernetes releases page](https://kubernetes.io/releases/) and tagged [v1.37.3](https://github.com/kubernetes/kubernetes/releases/tag/v1.37.3). On that date 1.38 was still a pre-release, so 1.37 is the stable minor. Later minors can be hashed as further API snapshots.
+
+## Invariants
+
+1. A package hash can be computed before any cluster exists.
+2. Realization has no API-server access.
+3. The same hash activates as the same closure on every cluster.
+4. Cluster differences are recorded on the generation.
+5. A chart enters only as a fixed-output derivation.
+6. Replacing CycloneDX, Backstage, or Flux leaves every existing package hash unchanged.
+
+## Neighboring work
+
+Design context, one line each:
+
+- **Timoni** packages Kubernetes applications as CUE modules and distributes those modules as OCI artifacts.
+- **kpt** packages Kubernetes configuration as directories of resource files and automates edits to them.
+- **Carvel** is a set of single-purpose tools for building, configuring, and deploying to Kubernetes, including imgpkg for OCI bundles.
+- **Helm OCI** pushes and pulls Helm charts from OCI registries.
+- **kubenix** manages Kubernetes resources with Nix, and **Nixidy** evaluates Nix into manifests for Argo CD.
+- **Flux OCIRepository** is the Flux source that fetches an OCI artifact and records its digest for reconciliation.
