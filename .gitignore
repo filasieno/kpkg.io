@@ -1,0 +1,25 @@
+# OS junk
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+*~
+
+# Editor junk
+.idea/
+.vscode/
+*.swp
+*.swo
+*.swn
+.project
+.settings/
+*.sublime-workspace
+*.sublime-project
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
